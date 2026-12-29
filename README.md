@@ -11,9 +11,12 @@ shasum -a 256 -c SHA256SUMS.txt
 python -m pip install numpy==1.26.4
 unzip Supplementary_Data_1.zip
 python Supplementary_Data_1/reproduce.py
+python check_fig2e_4i.py
 ~~~
 
 Compare the 23 estimates in recalculated.csv with expected_results.csv in the extracted directory. This check starts with fixed scores summarized within folds and includes the paired AUROC contrasts in Fig. 2F, the crossings in Fig. 3B,C and the matched contrasts in Fig. 3G and Supplementary Fig. S3J.
+
+[check_fig2e_4i.py](check_fig2e_4i.py) reads the original ZIP directly. It recalculates the Fig. 2E contrast and paired interval from fold-level counts and changes in concordant pairs. For Fig. 4I it reconstructs full-pool hit and overlap counts from the shared, lost and added groups and checks them against the full-pool table. This quick check uses saved summaries. To regenerate both panels from individual predictions, follow the steps below.
 
 ## Rebuild the two replicate screens
 
@@ -30,22 +33,51 @@ python -m pip install -r requirements.txt
 python prepare.py source
 python fit.py --workers 2
 python analyse.py --verify
+python check_fig2e_4i.py --work work
 ~~~
 
-All commands write to `work/` by default. Use the same `--out` directory for each command. The scripts never upload generated files. Use a fresh output directory when changing any inputs. Reuse the score files to run the last command without refitting. The optional `--points-only` flag skips the 2,000 bootstrap draws.
+`prepare.py`, `fit.py` and `analyse.py` write to `work/` by default. For a different directory, pass the same `--out DIR` to each and use `--work DIR` for the read-only check. Use a fresh output directory when changing inputs. If predictions are already available, rerun only the last two commands. Adding `--points-only` to `analyse.py` skips its 2,000 bootstrap draws. The check then compares only point estimates and list counts with the regenerated outputs. The scripts never upload generated files.
 
 1. [prepare.py](prepare.py) verifies the public inputs, excludes assay-linked components and exact reference matches, then builds connected components from single substitutions between equal-length CDR-H3 sequences. It assigns whole components to folds and constructs Matched and Purge training sets. Each paired deletion is checked for exact length-by-label balance. Training cluster sizes are matched where feasible.
 2. [fit.py](fit.py) runs 130 deterministic CPU fits. The original reference supplies five Full models and five runs of each training control per test fold and screen. Filtered references supply five Full models per screen and filter. Training never uses test labels. Test labels enter the original fold balancing and outcome evaluation. Runs use seeds 261221–261225. Exact scores may vary across CPU architectures and software builds.
 3. [analyse.py](analyse.py) computes fold-local concordance with half credit for ties. It averages across paired runs, resamples original test components within folds and compares gains in the same draws. For shortlists it ranks the five-run mean Full scores in the same filtered test pool before and after reference filtering and refitting. Stable D requires disconnection in both graphs. Verification checks saved reference values after computing the estimates.
 
+## Finding the values in Figs. 2E, 4I and 5B
+
+### Figure 2E · Ranking gain within each pair type
+
+In `work/gains.csv`, select `mode=sequence`. N–D pairs compare a positive with a direct training neighbor to a negative disconnected from the reference set. Within each test fold, divide the Matched minus Purge change in correctly ordered pairs by the number of pairs in the corresponding group. Average the two groups' rates using the same weights, proportional to **all** positive–negative pairs in each fold. Repeat this calculation in each paired bootstrap draw.
+
+| Metric | Meaning | Unit |
+| --- | --- | --- |
+| `ND_common_pp` | Gain for N–D pairs | Percentage points |
+| `other_common_pp` | Gain for all eight other types pooled within each fold | Percentage points |
+| `gap_common_pp` | Figure 2E contrast, N–D gain minus the other pairs' gain | Percentage points |
+| `ND_minus_others` | N–D contribution to total gain minus the combined contribution of the other pairs | AUROC units |
+
+For BSA the Fig. 2E contrast is **0.03 percentage points** (95% CI −2.18 to 0.91). For ranibizumab it is **11.23 percentage points** (6.31 to 15.49). The contribution differences are 0.0179 and 0.1310 AUROC units, respectively. They depend on the frequency of each pair type. In the ZIP, `tables/Fig2/main_E_statistics.csv` uses the same three `_pp` names and labels the contribution difference `ND_minus_rest_contribution`. Observed fold counts and weights are in `tables/Fig2/main_E_by_fold.csv`.
+
+### Figures 4I and 5B · Which lists overlap?
+
+In `work/shortlists.csv`, select the screen and pool, then set `K=12` and `omitted=0` for the five-run mean. Suffix 0 denotes test-only filtering and suffix 1 denotes reference filtering and refitting. Both rankings use the same candidates within each pool.
+
+| Selection | Before and after hit counts | Number of sequences in both lists |
+| --- | --- | --- |
+| Full pool (Fig. 4I) | `hits0`, `hits1` | `shared` |
+| Select K sequences within stable D (Fig. 5B) | `D_only0`, `D_only1` | `shared_D` |
+
+For ranibizumab S5, the full-pool top 12 share **3** sequences, whereas the two lists selected within stable D share **7**. The stable-D-only lists each contain 10 hits at K = 12. At K = 6, 24 and 48, their hit counts change from 6 to 5, 12 to 10 and 14 to 11, respectively. In Pre1 at K = 12, the full-pool lists each contain 12 hits and the stable-D-only hit count falls from 11 to 4.
+
+The Fig. 4I tiles use `shared_hits`, `lost_hits` and `added_hits`. Each of the lost and added groups contains `K - shared` sequences. The ZIP records the full-pool overlap as `shared_seq` in `tables/10_full_pool.csv` and as `shared` in `tables/Fig4_5/lists/02_leave_one_out.csv`. The latter also includes `shared_D`. Group sizes and hits are in `tables/Fig4_5/lists/03_by_membership.csv`. The Fig. 5B budget comparisons are in `tables/Fig4_5/5B_budgets.csv`.
+
 ## Audit files and definitions
 
 | Output | Interpretation |
 | --- | --- |
-| work/*/reference.csv and test.csv | Zero-based ordinals in the eligible original reference and test lists, each sorted lexicographically. The first 20 hexadecimal characters of the SHA-256 digest of each sequence identify rows. Unlinked reference components have fold −1. |
-| work/*/deletions.csv and design.npz | Component IDs, counts and labels by arm, fold and seed. The design contains the exact reference deletion masks and test indices. Component numbers are local to one graph. |
-| work/gains.csv | Overall, D–D and F–F gains, paired differences, within-fold pair fractions and contributions. Each row uses AUROC units or fractions. Filter on overall, DD and overall_minus_DD for Fig. 2I. |
-| work/shortlists.csv | Four budgets and six run combinations for each screen and pool. Use K = 12 and omitted = 0 for Fig. 5B. Omitted = 1–5 drops one paired run. Suffixes 0 and 1 denote test-only filtering and refitting. The D_only columns fix the within-D budget at K. The old_at_new column uses the refitted allocation. |
+| `work/*/reference.csv` and `test.csv` | Zero-based ordinals in the eligible original reference and test lists, each sorted lexicographically. The first 20 hexadecimal characters of the SHA-256 digest of each sequence identify rows. Unlinked reference components have fold −1. |
+| `work/*/deletions.csv` and `design.npz` | Component IDs, counts and labels by arm, fold and seed. The design contains the exact reference deletion masks and test indices. Component numbers are local to one graph. |
+| work/gains.csv | Overall, D–D and F–F gains, paired differences, within-fold pair fractions and contributions. Metrics ending in `_pp` use percentage points. Other metrics use AUROC units or fractions. Filter on `overall`, `DD` and `overall_minus_DD` for Fig. 2I. |
+| work/shortlists.csv | Four budgets and six run combinations for each screen and pool. `omitted=1` through `5` drops one paired run. The `slots` and `D_in_pool` columns count stable D selections and hits in the full list. The `old_at_new` column uses the refitted allocation. |
 
 In Fig. 2I, sequence and cluster refer to the original test set. Each original test cluster receives total weight one under cluster weighting. Pre1 restricts only the test observations after resampling, with the original graph and fitted models. In Fig. 5B, Pre1 and S5 define separate candidate pools. Each pool remains fixed as the reference is filtered and the model is refitted. These are retrospective comparisons.
 

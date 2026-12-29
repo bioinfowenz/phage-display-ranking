@@ -41,7 +41,8 @@ def fold_concordance(score, positives, negatives, weights):
 
 def gain_by_region(folder, design, input_mask, mode, draws):
     # First row is observed. All three modes share the original component draws.
-    numerator = np.zeros((draws+1, 3, 3))
+    # Keep folds separate until the two conditional gains in Fig. 2E are weighted.
+    numerator = np.zeros((draws+1, 5, 3, 3))
     mass = np.zeros_like(numerator)
     for f in range(5):
         test = design['fold'] == f
@@ -62,9 +63,9 @@ def gain_by_region(folder, design, input_mask, mode, draws):
                        for sign, arm in [(1, 'Matched'), (-1, 'Purge')] for k in range(len(SEEDS))]
         for r, pos in enumerate(cells[0]):
             for c, neg in enumerate(cells[1]):
-                mass[:, r, c] += weights[:, pos].sum(1)*weights[:, neg].sum(1)
+                mass[:, f, r, c] = weights[:, pos].sum(1)*weights[:, neg].sum(1)
                 for sign, pred in predictions:
-                    numerator[:, r, c] += sign*fold_concordance(pred, pos, neg, weights)/len(SEEDS)
+                    numerator[:, f, r, c] += sign*fold_concordance(pred, pos, neg, weights)/len(SEEDS)
     return numerator, mass
 
 
@@ -72,6 +73,28 @@ def summarize(x):
     ok = x[1:][np.isfinite(x[1:])]
     lim = np.quantile(ok, [.025, .975]) if len(ok) >= 1900 else ('', '')
     return dict(point=x[0], low=lim[0], high=lim[1], valid=len(ok))
+
+
+def common_fold_gains(delta, mass):
+    """Figure 2E. Normalize each group within folds, then apply common pair weights."""
+    total = mass.sum(axis=(2, 3))
+    nd = mass[:, :, 0, 2]
+    rest = total - nd
+    nd_delta = delta[:, :, 0, 2]
+    rest_delta = delta.sum(axis=(2, 3)) - nd_delta
+    # A draw needs both groups in every contributing fold. A fold with
+    # no pairs carries zero weight. Row zero is the observed sample.
+    valid = (total.sum(axis=1) > 0) & ((total == 0) | ((nd > 0) & (rest > 0))).all(axis=1)
+
+    def weighted_pp(changes, count):
+        rates = np.divide(changes, count, out=np.zeros_like(changes), where=count > 0)
+        result = np.full(len(total), np.nan)
+        result[valid] = 100 * (rates[valid]*total[valid]).sum(axis=1)/total[valid].sum(axis=1)
+        return result
+
+    a = weighted_pp(nd_delta, nd)
+    b = weighted_pp(rest_delta, rest)
+    return {'ND_common_pp': a, 'other_common_pp': b, 'gap_common_pp': a-b}
 
 
 def gains(task, root, draws):
@@ -82,7 +105,8 @@ def gains(task, root, draws):
         mask = np.zeros(len(design['uy']), dtype=bool)
         mask[z['test_index']] = True
     for mode in ('sequence', 'cluster', 'Pre1'):
-        delta, n = gain_by_region(folder, design, mask, mode, draws)
+        fold_delta, fold_n = gain_by_region(folder, design, mask, mode, draws)
+        delta, n = fold_delta.sum(axis=1), fold_n.sum(axis=1)
         total = n.sum((1, 2))
         overall = delta.sum((1, 2))/total
         dd = delta[:, 2, 2]/n[:, 2, 2]
@@ -94,6 +118,10 @@ def gains(task, root, draws):
             for c, b in enumerate('NID'):
                 metrics[a+b+'_share'] = n[:,r,c]/total
                 metrics[a+b+'_contribution'] = delta[:,r,c]/total
+        # ND_minus_others compares contributions to total gain in AUROC units.
+        # The common-weight conditional contrast is in percentage points.
+        if mode == 'sequence':
+            metrics.update(common_fold_gains(fold_delta, fold_n))
         for metric, values in metrics.items():
             yield dict(task=task, mode=mode, metric=metric, **summarize(values))
         print(task, mode, 'overall, DD, paired contrast', overall[0], dd[0], summarize(overall-dd),
@@ -124,13 +152,19 @@ def shortlists(task, root):
             da, db = a[d[a]], b[d[b]]
             for k in (6, 12, 24, 48):
                 m, n = d[a[:k]].sum(), d[b[:k]].sum()
+                # Fig. 4I uses the unrestricted lists. Fig. 5B also reranks within stable D.
+                both = np.intersect1d(a[:k], b[:k], assume_unique=True)
+                shared_hits = y[both].sum()
                 yield dict(task=task, pool=pool, K=k, omitted=omit, total=len(y), positives=y.sum(),
                            stable_D=d.sum(), stable_D_pos=y[d].sum(), hits0=y[a[:k]].sum(),
                            hits1=y[b[:k]].sum(), slots0=m, slots1=n, D_in_pool0=y[da[:m]].sum(),
                            D_in_pool1=y[db[:n]].sum(), D_only0=y[da[:k]].sum(), D_only1=y[db[:k]].sum(),
                            shared_D=len(set(da[:k]) & set(db[:k])), old_at_new=y[da[:n]].sum(),
                            new_at_old=y[db[:m]].sum(), shared_at_new=len(set(da[:n]) & set(db[:n])),
-                           shared_at_old=len(set(da[:m]) & set(db[:m])))
+                           shared_at_old=len(set(da[:m]) & set(db[:m])),
+                           shared=len(both), shared_hits=shared_hits,
+                           lost_hits=y[a[:k]].sum()-shared_hits,
+                           added_hits=y[b[:k]].sum()-shared_hits)
 
 
 def verify(table, lists, draws):
@@ -156,6 +190,17 @@ def verify(table, lists, draws):
             actual = lookup[by_key(r)]
             for fld in (['point','low','high','valid'] if draws == 2000 else ['point']):
                 close(actual[fld], r[fld])
+        # Both conditional gains and their paired difference use common fold weights.
+        panel = {(r['screen'],r['stat']): r for r in rows(z, 'tables/Fig2/main_E_statistics.csv')}
+        for task in TASKS:
+            for name in ('ND_common_pp', 'other_common_pp', 'gap_common_pp', 'ND_minus_others'):
+                actual = lookup[task,'sequence',name]
+                stat = 'ND_minus_rest_contribution' if name == 'ND_minus_others' else name
+                target = panel[task,stat]
+                for field in (['point','low','high','valid'] if draws == 2000 else ['point']):
+                    close(actual[field], target[field])
+        tiles = {(r['task'],r['filter'],int(r['K']),r['group']): r
+                 for r in rows(z, 'tables/Fig4_5/lists/03_by_membership.csv')}
         source = rows(z, 'tables/Fig4_5/lists/02_leave_one_out.csv')
         for r, ref_row in zip(lists, rows(z, 'tables/Fig4_5/5B_budgets.csv'), strict=True):
             if any(str(r[k]) != v for k, v in ref_row.items()):
@@ -163,9 +208,17 @@ def verify(table, lists, draws):
         ref = {(r['task'],r['filter'],int(r['K']),int(r['omitted'])):r for r in source}
         for r in lists:
             expected = ref[r['task'],r['pool'],r['K'],r['omitted']]
-            for name in ('hits0','hits1','slots0','slots1','D_in_pool0','D_in_pool1','D_only0','D_only1','shared_D'):
+            for name in ('hits0','hits1','slots0','slots1','D_in_pool0','D_in_pool1',
+                         'D_only0','D_only1','shared_D','shared'):
                 close(r[name],expected[name])
-    print('Matched archived paired contrasts, N-D fractions and', len(lists), 'shortlist rows.')
+            if r['omitted'] == 0:
+                for group in ('shared','lost','added'):
+                    tile = tiles[r['task'],r['pool'],r['K'],group]
+                    count = r['shared'] if group == 'shared' else r['K'] - r['shared']
+                    close(count, tile['n'])
+                    close(r[group + '_hits'], tile['hits'])
+    print('Matched Fig. 2E, paired contrasts, N-D fractions, Fig. 4I membership groups and',
+          len(lists), 'shortlist rows.')
 
 
 if __name__ == '__main__':
