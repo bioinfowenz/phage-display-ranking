@@ -1,4 +1,4 @@
-# How sequence neighborhoods shape measured ranking gains in antibody phage display
+# Sequence neighborhoods and the interpretation of ranking gains in antibody phage display
 
 This repository contains the core analysis code and [Supplementary Data 1](Supplementary_Data_1.zip). The two replicate screens are BSA and ranibizumab. The code reconstructs component assignments, test folds and paired training controls, refits the primary CNNs and calculates the main AUROC and shortlist comparisons. The archive supplies 183 summary tables for Figures 1–6 and Supplementary Figures S1–S6.
 
@@ -103,4 +103,39 @@ The Fig. 4I tiles use `shared_hits`, `lost_hits` and `added_hits`. Each of the l
 
 In Fig. 2I, sequence and cluster refer to the original test set. Each original test cluster receives total weight one under cluster weighting. Pre1 restricts only the test observations after resampling, with the original graph and fitted models. In Fig. 5B, Pre1 and S5 define separate candidate pools. Each pool remains fixed as the reference is filtered and the model is refitted. These are retrospective comparisons.
 
-[eligibility.npz](eligibility.npz) contains eight Boolean arrays, one for each screen, filter and side. They follow the original sorted lists above. Pre1 requires a qualifying round 2 read and S5 requires at least five combined round 2 and 3 reads, with the manuscript quality and design filters applied. These indicators preserve the original read-processing outputs. The code begins with the public sequence tables and these indicators. It does not reprocess raw reads or refit the AVIDa-hIL6 or counterselection models. No individual sequences, model scores or fitted weights are distributed here. The other source records include [ENA SRP158510](https://www.ebi.ac.uk/ena/browser/view/SRP158510) and [Zenodo 7935862](https://zenodo.org/records/7935862). Original data remain subject to their respective terms.
+[eligibility.npz](eligibility.npz) contains eight Boolean vectors ordered like the original sorted sequence lists. Pre1 requires a qualifying round 2 read. S5 requires at least five qualifying reads across rounds 2 and 3. Both apply the same design filter. The extended workflow below regenerates these vectors. No raw reads, individual antibody sequences, per-sequence scores or fitted weights are distributed here.
+
+## From public inputs to read filters, AVIDa-hIL6 and counterselection
+
+The optional [extended workflow](workflows/run.py) adds the read-level audits, the temporal AVIDa-hIL6 comparisons and the independent Fc and polyspecificity reagent (PSR) analyses. Use a fresh environment with Python 3.12. The CPU runs were checked with Python 3.12.2, NumPy 1.26.4 and PyTorch 2.5.1. Different numerical libraries or hardware can change tied or nearly tied rankings.
+
+### Input layout
+
+Choose a directory called `public` outside the output tree. Populate it using the relative paths in [files.csv](workflows/files.csv). This manifest lists each file, SHA-256 digest and source. For a source containing `::`, extract the named archive member to the indicated destination. The [raw read archive](https://zenodo.org/records/7084268/files/raw_data.zip) is hosted with the D1 data. Leave other archives compressed. The runner checks the entire manifest even when only one analysis is selected. It never downloads files or writes to the input directory. Use only these files in each dataset folder.
+
+- D1 and D3. From [Zenodo 7084268](https://zenodo.org/records/7084268), retain `data.zip`, extract `data/TableS1.csv` for D3 and place the ten named FASTQs from `raw_data.zip` in `D1_Saksena/core`. The historical [counterselection archive](https://zenodo.org/records/6625278) is checked for provenance.
+- D2. Use the enrichment file linked above and the four [ENA SRP158510](https://www.ebi.ac.uk/ena/browser/view/SRP158510) FASTQs in [runs.csv](workflows/runs.csv).
+- D4. Get the assay table, key workbook and ROBO2N table listed in the manifest from [Zenodo 15707494](https://zenodo.org/records/15707494). Use the original file names.
+- D6. Place the intact `libtable.tar.gz` from [Zenodo 7935862](https://zenodo.org/records/7935862) in `D6_AVIDa_hIL6`.
+
+### Commands and validation
+
+Run from the repository root. Replace `public` with your input directory. The full run uses CPU workers and writes only local derived outputs to a separate working directory. Do not use Python optimization flags because the workflows include assertions.
+
+~~~sh
+python -m pip install -r workflows/requirements.txt
+python workflows/run.py verify public
+python workflows/run.py all public --out work/extended --workers 4
+~~~
+
+To rerun one module, replace `all` with `reads`, `vhh` or `counter`. Use a clean output directory for each new analysis. The worker flag controls the two fitting pools. Read counting uses four workers.
+
+| Module | Checks and expected output |
+| --- | --- |
+| reads | Counts ten D1 and four D2 FASTQs and verifies every entry of all eight eligibility vectors. The regenerated `eligibility.npz` must match the saved inputs to the primary analysis, which is run separately using the commands above. |
+| vhh | Reconstructs the visit split, exclusions, matched deletions and five paired CNN fits per fold. In `vhh/temporal/scores`, Temporal has 9,914 rows. Range18, Range18Support5 and Range18Pre1 have 7,931, 2,686 and 5,205 rows. Support5 and Pre1 on the full length range remain in the eligibility audit even when fold matching fails. These are independently trained VHH models. |
+| counter | Excludes components linked to the assay sets, trains and calibrates each screen, locks scores before outcome linkage, and evaluates 41 classifiable Fc calls and 482 binary PSR calls. The pipeline retains all light-chain pairings. It writes local `counter`, `fig6` and `screen_checks` directories. The last stage checks all seven screen subsets against files 31 and 32 in the Fig6 data folder and compares the point estimates and 2,000 paired bootstrap draws for both metrics. |
+
+For example, in the three-screen PSR comparison, the composition model identifies nine failures among the twelve highest scores and the CNN identifies zero. Both retain one failure among the twelve lowest scores. The filtered phage shortlists use retrospective screening labels, not prospective affinity measurements.
+
+The scripts reproduce the stated computations and provide numerical checks. They do not regenerate the journal artwork or every exploratory analysis from raw data. The submitted figures use lowercase panel labels. Earlier panel names in the archived files identify the same panels irrespective of case. External datasets remain subject to their original terms. This repository is publicly readable. No separate software reuse licence is attached.
