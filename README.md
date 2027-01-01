@@ -1,6 +1,6 @@
 # How sequence neighborhoods shape measured ranking gains in antibody phage display
 
-This repository contains the core analysis code and [Supplementary Data 1](Supplementary_Data_1.zip). The two replicate screens are BSA and ranibizumab. The code reconstructs component assignments, test folds and paired training controls, refits the primary CNNs and calculates the main AUROC and shortlist comparisons. The archive supplies 176 summary tables for Figures 1–6 and Supplementary Figures S1–S6.
+This repository contains the core analysis code and [Supplementary Data 1](Supplementary_Data_1.zip). The two replicate screens are BSA and ranibizumab. The code reconstructs component assignments, test folds and paired training controls, refits the primary CNNs and calculates the main AUROC and shortlist comparisons. The archive supplies 183 summary tables for Figures 1–6 and Supplementary Figures S1–S6.
 
 ## Quick check from saved summaries
 
@@ -12,11 +12,33 @@ python -m pip install numpy==1.26.4
 unzip Supplementary_Data_1.zip
 python Supplementary_Data_1/reproduce.py
 python check_fig2e_4i.py
+python check_screens.py --output psr_comparisons.csv
 ~~~
 
 Compare the 23 estimates in recalculated.csv with expected_results.csv in the extracted directory. This check starts with fixed scores summarized within folds and includes the paired AUROC contrasts in Fig. 2F, the crossings in Fig. 3B,C and the matched contrasts in Fig. 3G and Supplementary Fig. S3J.
 
 [check_fig2e_4i.py](check_fig2e_4i.py) reads the original ZIP directly. It recalculates the Fig. 2E contrast and paired interval from fold-level counts and changes in concordant pairs. For Fig. 4I it reconstructs full-pool hit and overlap counts from the shared, lost and added groups and checks them against the full-pool table. This quick check uses saved summaries. To regenerate both panels from individual predictions, follow the steps below.
+
+## Checks for Figures 1, 2, 3 and 6 and Supplementary Table S5
+
+The script `check_screens.py` reads aggregate tables and paired bootstrap differences. It checks the counts below, recalculates the three-screen and reduced-screen contrasts, and can export the results with `--output psr_comparisons.csv`. It does not need network access. Paths below start at the root of the unpacked archive.
+
+| Question | Source and interpretation |
+| --- | --- |
+| Were the TGF-β test positives new to the reference? | `tables/Fig1/TGFb_batch_overlap.csv` gives the A labels for sequences listed in B before any exclusion. All 19,205 B positives occur in A, including 778 labelled negative in A. `tables/Fig1/overlap.csv` distinguishes published and assay-excluded counts. |
+| Which reads support these labels? | `tables/Fig1/detection_by_batch.csv` counts detection in either round by batch. The rows with rule `reads` correspond to Supplementary Table S3B. Of the B positives, 19,140 were detected only in A, 62 in both batches and 3 in neither. The available reads cannot establish why the records differ. |
+| Could batch B affect assay exclusions? | `tables/Fig6/34_exclusion_graph.csv` compares training set membership after rebuilding the exclusion graph. Only batch A supplied TGF-β training labels. Dropping batch B changed no training memberships. Omitting both TGF-β batches also left the BSA and BV training sets unchanged. |
+| How was read depth controlled? | `tables/Fig1/S1f_depth_draws.csv` records 50 sorted gaps per source, in fractions. Rank indexes order statistics, not paired replicates. The gap is the positive fraction among test sequences with a direct neighbor minus the fraction among those without one. Each draw used 273,499 reads. Mock round 3 used all reads. |
+| How variable were training gains? | `tables/Fig2/main_B_runs.csv` reports Matched (left), Purge (right) and the paired gain for each seed. Ranges over runs and bootstrap intervals quantify different sources of variation. |
+| Which AVIDa-hIL6 tests were filtered? | `tables/Fig3/AVIDa_test_sets.csv` gives both length windows. For each, subtract exact early matches from the late set, then apply Input and Total5 separately. |
+| What is the numerator in Fig. 6A? | `tables/Fig6/33_fc_concordance.csv` counts within-target pairs in which the Fc binder scored higher, tied or scored lower than the anti-id binder. The AUROC is (higher + 0.5 × equal) / pairs. There were 142 higher scores and no ties in 209 comparisons of 41 antibodies. |
+| What changes when a screen is omitted? | `tables/Fig6/23_screens.csv` gives point estimates. `31_screen_contrasts.csv` gives model differences and paired 95% intervals for Supplementary Fig. S6I and Table S5. `32_psr_lists.csv` counts PSR failures at the high and low ends of each list. The latter two files are in the same directory. |
+
+For each subset of screens, each model assigns the highest of its retained calibrated scores to each of the same 482 antibody combinations (88 PSR failures in the cohort, 461 clusters). The models remain fixed. In `draws/PSR_screen_differences.npz`, the rows of `delta_auc` and `delta_ap` follow `screens`. Column 0 gives the observed difference (composition minus CNN). Columns 1–2,000 are differences from matched cluster bootstrap samples. The script recomputes point differences from the two model estimates and takes percentiles 2.5 and 97.5 of the paired differences. In its CSV output, high and low counts are the numbers of failures among the K highest and K lowest scores. The export uses the archived counts, without reranking individual antibodies. The low-end results for reduced screen sets are exploratory. The Fc comparisons in Fig. 6I use a different endpoint and contrast (CNN after omission minus CNN with all three screens).
+
+### Optional check against the public source tables
+
+From the repository root, place the original `data.zip` and `00Library_Biophysics_486Abs(1).csv` listed below in `source/`. Run `python check_screens.py --source source`. This uses `prepare.py` to reconstruct the exclusion graph, checks both public files against the recorded SHA-256 digests, and compares the published A and B labels before exclusions. It does not reprocess FASTQ files. No sequences or single-antibody scores are written.
 
 ## Rebuild the two replicate screens
 
