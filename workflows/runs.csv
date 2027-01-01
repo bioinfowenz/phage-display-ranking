@@ -1,0 +1,5 @@
+run_accession,experiment_title,sample_alias,fastq_ftp,fastq_bytes,fastq_md5
+SRR7726449,Illumina HiSeq 4000 sequencing: E1_R2,GRI2022,ftp.sra.ebi.ac.uk/vol1/fastq/SRR772/009/SRR7726449/SRR7726449.fastq.gz,207739659,1045d90096a7f621adb4dd36ad34985e
+SRR7726461,Illumina HiSeq 4000 sequencing: E1_R3,GRI2038,ftp.sra.ebi.ac.uk/vol1/fastq/SRR772/001/SRR7726461/SRR7726461.fastq.gz,168326077,0ba1ff2a28dfe75abb093665137a37e8
+SRR7726447,Illumina MiSeq sequencing: E1_R2_rep,GRI0271,ftp.sra.ebi.ac.uk/vol1/fastq/SRR772/007/SRR7726447/SRR7726447.fastq.gz,49675880,15884020596c1e120031b9130d5e6133
+SRR7726448,Illumina MiSeq sequencing: E1_R3_rep,GRI0283,ftp.sra.ebi.ac.uk/vol1/fastq/SRR772/008/SRR7726448/SRR7726448.fastq.gz,49015446,0d241788dfc54b1fb62e82986d5f1c48
